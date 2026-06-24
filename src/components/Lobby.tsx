@@ -1,10 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { apiService, getFirebaseConfig, updateFirebaseConfig, isSimulationMode } from '../services/firebase';
+import { apiService } from '../services/firebase';
 import type { ChatRoomType } from '../services/firebase';
 import { 
-  Search, Plus, LogOut, Sun, Moon, Database, Users, User, Calendar, 
-  MessageSquare, Sparkles, X, Settings, ArrowRight, ShieldAlert 
+  Search, Plus, LogOut, Sun, Moon, Users, User, Calendar, 
+  MessageSquare, Sparkles, X, ArrowRight 
 } from 'lucide-react';
 
 interface LobbyProps {
@@ -25,27 +25,7 @@ export const Lobby: React.FC<LobbyProps> = ({ onSelectRoom }) => {
   const [newRoomDesc, setNewRoomDesc] = useState('');
   const [creating, setCreating] = useState(false);
 
-  // Firebase config drawer state
-  const [showConfigDrawer, setShowConfigDrawer] = useState(false);
-  const [apiKey, setApiKey] = useState('');
-  const [projectId, setProjectId] = useState('');
-  const [authDomain, setAuthDomain] = useState('');
-  const [storageBucket, setStorageBucket] = useState('');
-  const [messagingSenderId, setMessagingSenderId] = useState('');
-  const [appId, setAppId] = useState('');
-
-  // Load existing Firebase config in state if any
-  useEffect(() => {
-    const config = getFirebaseConfig();
-    if (config) {
-      setApiKey(config.apiKey || '');
-      setProjectId(config.projectId || '');
-      setAuthDomain(config.authDomain || '');
-      setStorageBucket(config.storageBucket || '');
-      setMessagingSenderId(config.messagingSenderId || '');
-      setAppId(config.appId || '');
-    }
-  }, []);
+  // No config drawer needed for client-side mode
 
   // Sync rooms in real-time
   useEffect(() => {
@@ -86,31 +66,7 @@ export const Lobby: React.FC<LobbyProps> = ({ onSelectRoom }) => {
     }
   };
 
-  // Save config details
-  const handleSaveConfig = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!apiKey.trim() || !projectId.trim()) {
-      addToast('API Key and Project ID are required', 'error');
-      return;
-    }
-    
-    const newConfig = {
-      apiKey: apiKey.trim(),
-      projectId: projectId.trim(),
-      authDomain: authDomain.trim(),
-      storageBucket: storageBucket.trim(),
-      messagingSenderId: messagingSenderId.trim(),
-      appId: appId.trim(),
-    };
-    
-    updateFirebaseConfig(newConfig);
-    addToast('Firebase config updated. Reloading...', 'success');
-  };
-
-  const handleResetConfig = () => {
-    updateFirebaseConfig(null);
-    addToast('Reverted to demo offline simulation. Reloading...', 'info');
-  };
+  // Configuration options removed
 
   // Filter room cards based on search query
   const filteredRooms = rooms.filter(room => 
@@ -126,18 +82,7 @@ export const Lobby: React.FC<LobbyProps> = ({ onSelectRoom }) => {
 
   return (
     <div style={styles.lobbyContainer} className="animate-fade-in">
-      {/* Top Banner indicating Simulation mode */}
-      {isSimulationMode && (
-        <div style={styles.demoBanner}>
-          <div style={styles.demoBannerContent}>
-            <ShieldAlert size={16} />
-            <span>Currently running in <strong>Offline Demo Mode</strong>. Data is persistent inside your browser.</span>
-          </div>
-          <button onClick={() => setShowConfigDrawer(true)} style={styles.bannerBtn}>
-            Connect Firebase
-          </button>
-        </div>
-      )}
+      {/* Running purely client-side */}
 
       {/* Header Bar */}
       <header style={styles.lobbyHeader} className="glass-panel">
@@ -184,15 +129,7 @@ export const Lobby: React.FC<LobbyProps> = ({ onSelectRoom }) => {
               {theme === 'dark' ? <Sun size={18} color="var(--secondary)" /> : <Moon size={18} color="var(--primary)" />}
               <span className="tooltiptext">Toggle Theme</span>
             </button>
-            <button 
-              onClick={() => setShowConfigDrawer(true)} 
-              style={styles.iconBtn} 
-              className="glass-btn tooltip"
-              aria-label="Firebase Configurations"
-            >
-              <Database size={18} color={isSimulationMode ? 'var(--text-muted)' : 'var(--secondary)'} />
-              <span className="tooltiptext">Firebase Config</span>
-            </button>
+            {/* Database Settings button removed */}
             <button 
               onClick={logout} 
               style={styles.logoutBtn} 
@@ -324,113 +261,7 @@ export const Lobby: React.FC<LobbyProps> = ({ onSelectRoom }) => {
         </div>
       )}
 
-      {/* FIREBASE CONFIG CONFIGURATION DRAWER */}
-      {showConfigDrawer && (
-        <div style={styles.modalOverlay} className="animate-fade-in" onClick={() => setShowConfigDrawer(false)}>
-          <div 
-            style={styles.drawerContent} 
-            className="glass-panel" 
-            onClick={e => e.stopPropagation()}
-          >
-            <div style={styles.modalHeader}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <Settings size={20} color="var(--primary)" />
-                <h3 style={{ margin: 0 }}>Firebase Settings</h3>
-              </div>
-              <button onClick={() => setShowConfigDrawer(false)} style={styles.closeModalBtn}>
-                <X size={20} />
-              </button>
-            </div>
-
-            <p style={styles.drawerText}>
-              Input your Firebase Web App configuration credentials to sync messages and user status to your live database. If blank, demo simulator is used.
-            </p>
-
-            <form onSubmit={handleSaveConfig} style={styles.drawerForm}>
-              <div style={styles.inputGroup}>
-                <label style={styles.label}>API Key</label>
-                <input 
-                  type="text" 
-                  placeholder="AIzaSy..." 
-                  value={apiKey} 
-                  onChange={e => setApiKey(e.target.value)} 
-                  style={styles.modalInput} 
-                  className="glass-input"
-                />
-              </div>
-              <div style={styles.inputGroup}>
-                <label style={styles.label}>Project ID</label>
-                <input 
-                  type="text" 
-                  placeholder="connecthub-1234" 
-                  value={projectId} 
-                  onChange={e => setProjectId(e.target.value)} 
-                  style={styles.modalInput} 
-                  className="glass-input"
-                />
-              </div>
-              <div style={styles.inputGroup}>
-                <label style={styles.label}>Auth Domain</label>
-                <input 
-                  type="text" 
-                  placeholder="connecthub-1234.firebaseapp.com" 
-                  value={authDomain} 
-                  onChange={e => setAuthDomain(e.target.value)} 
-                  style={styles.modalInput} 
-                  className="glass-input"
-                />
-              </div>
-              <div style={styles.inputGroup}>
-                <label style={styles.label}>Storage Bucket</label>
-                <input 
-                  type="text" 
-                  placeholder="connecthub-1234.appspot.com" 
-                  value={storageBucket} 
-                  onChange={e => setStorageBucket(e.target.value)} 
-                  style={styles.modalInput} 
-                  className="glass-input"
-                />
-              </div>
-              <div style={styles.inputGroup}>
-                <label style={styles.label}>Messaging Sender ID</label>
-                <input 
-                  type="text" 
-                  placeholder="9876543210" 
-                  value={messagingSenderId} 
-                  onChange={e => setMessagingSenderId(e.target.value)} 
-                  style={styles.modalInput} 
-                  className="glass-input"
-                />
-              </div>
-              <div style={styles.inputGroup}>
-                <label style={styles.label}>App ID</label>
-                <input 
-                  type="text" 
-                  placeholder="1:9876:web:abcd" 
-                  value={appId} 
-                  onChange={e => setAppId(e.target.value)} 
-                  style={styles.modalInput} 
-                  className="glass-input"
-                />
-              </div>
-
-              <div style={styles.drawerActions}>
-                <button 
-                  type="button" 
-                  onClick={handleResetConfig} 
-                  style={styles.resetBtn} 
-                  className="glass-btn"
-                >
-                  Use Demo Mode
-                </button>
-                <button type="submit" className="glass-btn btn-primary" style={{ flex: 1 }}>
-                  Save & Reload
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      {/* Drawer configuration menu removed */}
     </div>
   );
 };

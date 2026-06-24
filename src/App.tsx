@@ -41,7 +41,7 @@ const AppContent: React.FC = () => {
           <h2 style={{ fontSize: '1.25rem', fontFamily: 'var(--font-display)', fontWeight: 700 }}>
             Syncing ConnectHub...
           </h2>
-          <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>Establishing secure connection</p>
+          <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>Configuring local environment</p>
         </div>
       </div>
     );

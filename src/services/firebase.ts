@@ -1,29 +1,3 @@
-import { initializeApp, getApps, getApp } from 'firebase/app';
-import { 
-  getAuth, 
-  signInWithEmailAndPassword, 
-  createUserWithEmailAndPassword, 
-  signOut, 
-  onAuthStateChanged,
-  updateProfile
-} from 'firebase/auth';
-import type { User as FirebaseUser } from 'firebase/auth';
-import { 
-  getFirestore, 
-  collection, 
-  doc, 
-  setDoc, 
-  addDoc, 
-  updateDoc, 
-  deleteDoc, 
-  query, 
-  orderBy, 
-  onSnapshot, 
-  serverTimestamp, 
-  Timestamp,
-  increment
-} from 'firebase/firestore';
-
 export interface AppUser {
   uid: string;
   displayName: string;
@@ -39,7 +13,7 @@ export interface ChatRoomType {
   description: string;
   createdBy: string;
   creatorName: string;
-  createdAt: any; // Timestamp or number
+  createdAt: number;
   membersCount: number;
 }
 
@@ -49,7 +23,7 @@ export interface MessageType {
   senderId: string;
   senderName: string;
   senderAvatar: string;
-  createdAt: any; // Timestamp or number
+  createdAt: number;
   fileUrl?: string;
   fileName?: string;
 }
@@ -64,53 +38,21 @@ export interface TypingState {
 // Local Storage keys for simulation
 const STORAGE_PREFIX = 'connecthub_';
 const KEYS = {
-  CONFIG: `${STORAGE_PREFIX}firebase_config`,
   ROOMS: `${STORAGE_PREFIX}rooms`,
   MESSAGES: `${STORAGE_PREFIX}messages_`,
   USERS: `${STORAGE_PREFIX}users`,
   USER: `${STORAGE_PREFIX}current_user`,
 };
 
-// Check if we have manual configuration
-const getStoredConfig = () => {
-  try {
-    const stored = localStorage.getItem(KEYS.CONFIG);
-    if (stored) return JSON.parse(stored);
-  } catch (e) {
-    console.error('Error reading Firebase config from localStorage:', e);
-  }
-  return null;
-};
+// Export dummy elements to prevent import breaks
+export const isSimulationMode = false;
+export const auth: any = null;
+export const db: any = null;
 
-// Fallback checking env
-const envConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
-  appId: import.meta.env.VITE_FIREBASE_APP_ID
-};
+export const getFirebaseConfig = () => null;
+export const updateFirebaseConfig = (_config: any) => {};
 
-const hasEnvConfig = !!envConfig.apiKey && !!envConfig.projectId;
-const activeFirebaseConfig = getStoredConfig() || (hasEnvConfig ? envConfig : null);
-
-export let isSimulationMode = !activeFirebaseConfig;
-export let auth: any = null;
-export let db: any = null;
-
-if (!isSimulationMode) {
-  try {
-    const app = getApps().length === 0 ? initializeApp(activeFirebaseConfig!) : getApp();
-    auth = getAuth(app);
-    db = getFirestore(app);
-  } catch (err) {
-    console.error("Firebase failed to initialize. Falling back to Simulation Mode.", err);
-    isSimulationMode = true;
-  }
-}
-
-// --- SIMULATION DATABASE STATE ---
+// --- LOCAL DATA INITIALIZERS ---
 const getMockRooms = (): ChatRoomType[] => {
   const stored = localStorage.getItem(KEYS.ROOMS);
   if (stored) return JSON.parse(stored);
@@ -206,33 +148,6 @@ const getMockMessages = (roomId: string): MessageType[] => {
   return defaults;
 };
 
-// Listeners tracking for Simulation
-const roomListeners: any[] = [];
-const messageListeners: { [roomId: string]: any[] } = {};
-const typingListeners: { [roomId: string]: any[] } = {};
-const activeUserListeners: any[] = [];
-
-// Helper to notify listeners
-const triggerRoomListeners = () => {
-  const rooms = getMockRooms();
-  roomListeners.forEach(cb => cb(rooms));
-};
-
-const triggerMessageListeners = (roomId: string) => {
-  const msgs = getMockMessages(roomId);
-  if (messageListeners[roomId]) {
-    messageListeners[roomId].forEach(cb => cb(msgs));
-  }
-};
-
-const typingStates: { [roomId: string]: TypingState } = {};
-const triggerTypingListeners = (roomId: string) => {
-  const state = typingStates[roomId] || {};
-  if (typingListeners[roomId]) {
-    typingListeners[roomId].forEach(cb => cb(state));
-  }
-};
-
 const simulatedUsers: AppUser[] = [
   { uid: 'user_nova', displayName: 'Nova', photoURL: '✨', status: 'online' },
   { uid: 'user_aero', displayName: 'Aero', photoURL: '💨', status: 'online' },
@@ -247,12 +162,35 @@ const getMockUsers = (): AppUser[] => {
   return simulatedUsers;
 };
 
-const triggerUserListeners = () => {
-  const users = getMockUsers();
-  activeUserListeners.forEach(cb => cb(users));
-};
+// --- CUSTOM IN-MEMORY EVENT BUS FOR REAL-TIME NOTIFICATIONS ---
+class ChatEventBus extends EventTarget {
+  notify(type: string, detail?: any) {
+    this.dispatchEvent(new CustomEvent(type, { detail }));
+  }
+}
+const eventBus = new ChatEventBus();
 
-// Simulation activity loop (Simulates mock typing and messaging when a user is in a room)
+// Listen to local storage changes to sync across multiple tabs
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (e) => {
+    if (!e.key) return;
+    if (e.key === KEYS.ROOMS) {
+      eventBus.notify('rooms_changed', getMockRooms());
+    } else if (e.key.startsWith(KEYS.MESSAGES)) {
+      const roomId = e.key.replace(KEYS.MESSAGES, '');
+      eventBus.notify(`messages_changed_${roomId}`, getMockMessages(roomId));
+    } else if (e.key === KEYS.USERS) {
+      eventBus.notify('users_changed', getMockUsers());
+    } else if (e.key === KEYS.USER) {
+      eventBus.notify('auth_changed', e.newValue ? JSON.parse(e.newValue) : null);
+    }
+  });
+}
+
+// Typing state mapping
+const typingStates: { [roomId: string]: TypingState } = {};
+
+// Simulation activity loop
 let simulationInterval: any = null;
 const startMockActivity = (roomId: string) => {
   if (simulationInterval) clearInterval(simulationInterval);
@@ -271,7 +209,6 @@ const startMockActivity = (roomId: string) => {
   ];
 
   simulationInterval = setInterval(() => {
-    // 30% chance to simulate a mock user typing & messaging
     if (Math.random() < 0.35) {
       const idx = Math.floor(Math.random() * botNames.length);
       const botId = botIds[idx];
@@ -281,13 +218,13 @@ const startMockActivity = (roomId: string) => {
       // 1. Set Typing to true
       if (!typingStates[roomId]) typingStates[roomId] = {};
       typingStates[roomId][botId] = { isTyping: true, displayName: botName };
-      triggerTypingListeners(roomId);
+      eventBus.notify(`typing_changed_${roomId}`, typingStates[roomId]);
       
-      // 2. Send message after 2.5 seconds, then set typing to false
+      // 2. Send message after 2.5 seconds
       setTimeout(() => {
         if (!typingStates[roomId]) return;
         delete typingStates[roomId][botId];
-        triggerTypingListeners(roomId);
+        eventBus.notify(`typing_changed_${roomId}`, typingStates[roomId]);
         
         const phrase = mockPhrases[Math.floor(Math.random() * mockPhrases.length)];
         const newMsg: MessageType = {
@@ -302,7 +239,7 @@ const startMockActivity = (roomId: string) => {
         const msgs = getMockMessages(roomId);
         msgs.push(newMsg);
         localStorage.setItem(KEYS.MESSAGES + roomId, JSON.stringify(msgs));
-        triggerMessageListeners(roomId);
+        eventBus.notify(`messages_changed_${roomId}`, msgs);
       }, 2500);
     }
   }, 10000); // Check every 10s
@@ -317,113 +254,56 @@ const stopMockActivity = () => {
 
 
 // --- API SERVICE IMPLEMENTATION ---
-
-export const getFirebaseConfig = () => activeFirebaseConfig;
-
-export const updateFirebaseConfig = (config: any) => {
-  if (config) {
-    localStorage.setItem(KEYS.CONFIG, JSON.stringify(config));
-  } else {
-    localStorage.removeItem(KEYS.CONFIG);
-  }
-  // Reload page to apply changes
-  window.location.reload();
-};
-
 export const apiService = {
   // Authentication
   onAuthChanged: (callback: (user: AppUser | null) => void) => {
-    if (isSimulationMode) {
-      const stored = localStorage.getItem(KEYS.USER);
-      if (stored) {
-        callback(JSON.parse(stored));
-      } else {
-        callback(null);
-      }
-      // Return unsubscribing function
-      return () => {};
-    } else {
-      return onAuthStateChanged(auth, async (fbUser: FirebaseUser | null) => {
-        if (fbUser) {
-          const user: AppUser = {
-            uid: fbUser.uid,
-            displayName: fbUser.displayName || 'Anonymous User',
-            email: fbUser.email || undefined,
-            photoURL: fbUser.photoURL || '👤',
-            isGuest: fbUser.isAnonymous,
-            status: 'online'
-          };
-          // Write status to users table
-          try {
-            await setDoc(doc(db, 'users', user.uid), user, { merge: true });
-          } catch (e) {
-            console.error("Error setting user status:", e);
-          }
-          callback(user);
-        } else {
-          callback(null);
-        }
-      });
-    }
+    const triggerCallback = (e: Event) => {
+      const detail = (e as CustomEvent).detail;
+      callback(detail);
+    };
+
+    // Trigger initial load
+    const stored = localStorage.getItem(KEYS.USER);
+    callback(stored ? JSON.parse(stored) : null);
+
+    eventBus.addEventListener('auth_changed', triggerCallback);
+    return () => {
+      eventBus.removeEventListener('auth_changed', triggerCallback);
+    };
   },
 
-  signUp: async (email: string, pass: string, name: string, avatar: string = '👤') => {
-    if (isSimulationMode) {
-      const newUser: AppUser = {
-        uid: 'user_' + Math.random().toString(36).substr(2, 9),
-        displayName: name,
-        email: email,
-        photoURL: avatar,
-        status: 'online'
-      };
-      // Save locally
-      localStorage.setItem(KEYS.USER, JSON.stringify(newUser));
-      
-      const users = getMockUsers();
-      users.push(newUser);
-      localStorage.setItem(KEYS.USERS, JSON.stringify(users));
-      triggerUserListeners();
-      
-      return newUser;
-    } else {
-      const credential = await createUserWithEmailAndPassword(auth, email, pass);
-      await updateProfile(credential.user, {
-        displayName: name,
-        photoURL: avatar
-      });
-      const user: AppUser = {
-        uid: credential.user.uid,
-        displayName: name,
-        email: email,
-        photoURL: avatar,
-        status: 'online'
-      };
-      await setDoc(doc(db, 'users', user.uid), user);
-      return user;
-    }
+  signUp: async (_email: string, _pass: string, name: string, avatar: string = '👤') => {
+    const newUser: AppUser = {
+      uid: 'user_' + Math.random().toString(36).substr(2, 9),
+      displayName: name,
+      photoURL: avatar,
+      status: 'online'
+    };
+    
+    localStorage.setItem(KEYS.USER, JSON.stringify(newUser));
+    
+    const users = getMockUsers();
+    users.push(newUser);
+    localStorage.setItem(KEYS.USERS, JSON.stringify(users));
+    
+    eventBus.notify('auth_changed', newUser);
+    eventBus.notify('users_changed', users);
+    return newUser;
   },
 
-  signIn: async (email: string, pass: string) => {
-    if (isSimulationMode) {
-      const users = getMockUsers();
-      const matched = users.find(u => u.email === email);
-      if (!matched) {
-        throw new Error("No account found with this email (Simulation Mode). Please sign up!");
-      }
-      const loggedUser = { ...matched, status: 'online' as const };
-      localStorage.setItem(KEYS.USER, JSON.stringify(loggedUser));
-      return loggedUser;
-    } else {
-      const credential = await signInWithEmailAndPassword(auth, email, pass);
-      const user: AppUser = {
-        uid: credential.user.uid,
-        displayName: credential.user.displayName || 'User',
-        email: credential.user.email || undefined,
-        photoURL: credential.user.photoURL || '👤',
-        status: 'online'
-      };
-      return user;
+  signIn: async (email: string, _pass: string) => {
+    const users = getMockUsers();
+    const matched = users.find(u => u.email === email);
+    if (!matched) {
+      // Fallback: create matching display user
+      const name = email.split('@')[0];
+      return apiService.signUp(email, 'password', name, '👤');
     }
+    const loggedUser = { ...matched, status: 'online' as const };
+    localStorage.setItem(KEYS.USER, JSON.stringify(loggedUser));
+    
+    eventBus.notify('auth_changed', loggedUser);
+    return loggedUser;
   },
 
   signInGuest: async (name: string, avatar: string) => {
@@ -436,213 +316,123 @@ export const apiService = {
       status: 'online'
     };
 
-    if (isSimulationMode) {
-      localStorage.setItem(KEYS.USER, JSON.stringify(guestUser));
-      const users = getMockUsers();
-      users.push(guestUser);
-      localStorage.setItem(KEYS.USERS, JSON.stringify(users));
-      triggerUserListeners();
-      return guestUser;
-    } else {
-      // Firebase anonymous sign-in or manual creation in database
-      // For true guest access, we use signInAnonymously:
-      const { signInAnonymously } = await import('firebase/auth');
-      const credential = await signInAnonymously(auth);
-      await updateProfile(credential.user, {
-        displayName: guestUser.displayName,
-        photoURL: guestUser.photoURL
-      });
-      await setDoc(doc(db, 'users', credential.user.uid), guestUser);
-      return guestUser;
-    }
+    localStorage.setItem(KEYS.USER, JSON.stringify(guestUser));
+    
+    const users = getMockUsers();
+    users.push(guestUser);
+    localStorage.setItem(KEYS.USERS, JSON.stringify(users));
+    
+    eventBus.notify('auth_changed', guestUser);
+    eventBus.notify('users_changed', users);
+    return guestUser;
   },
 
   signOut: async (uid?: string) => {
-    if (isSimulationMode) {
-      if (uid) {
-        const users = getMockUsers();
-        const updated = users.map(u => u.uid === uid ? { ...u, status: 'offline' as const } : u);
-        localStorage.setItem(KEYS.USERS, JSON.stringify(updated));
-      }
-      localStorage.removeItem(KEYS.USER);
-      stopMockActivity();
-      return;
-    } else {
-      if (uid) {
-        try {
-          await updateDoc(doc(db, 'users', uid), { status: 'offline' });
-        } catch (e) {
-          console.error("Error setting user status to offline:", e);
-        }
-      }
-      await signOut(auth);
+    if (uid) {
+      const users = getMockUsers();
+      const updated = users.map(u => u.uid === uid ? { ...u, status: 'offline' as const } : u);
+      localStorage.setItem(KEYS.USERS, JSON.stringify(updated));
+      eventBus.notify('users_changed', updated);
     }
+    localStorage.removeItem(KEYS.USER);
+    eventBus.notify('auth_changed', null);
+    stopMockActivity();
   },
 
   // Users Status
   setUserStatus: async (uid: string, status: 'online' | 'offline', photoURL?: string, displayName?: string) => {
-    if (isSimulationMode) {
-      const users = getMockUsers();
-      const updated = users.map(u => {
-        if (u.uid === uid) {
-          return { 
-            ...u, 
-            status, 
-            ...(photoURL && { photoURL }), 
-            ...(displayName && { displayName }) 
-          };
-        }
-        return u;
-      });
-      localStorage.setItem(KEYS.USERS, JSON.stringify(updated));
-      triggerUserListeners();
-    } else {
-      const userRef = doc(db, 'users', uid);
-      const updates: any = { status, lastSeen: serverTimestamp() };
-      if (photoURL) updates.photoURL = photoURL;
-      if (displayName) updates.displayName = displayName;
-      await updateDoc(userRef, updates);
-    }
+    const users = getMockUsers();
+    const updated = users.map(u => {
+      if (u.uid === uid) {
+        return { 
+          ...u, 
+          status, 
+          ...(photoURL && { photoURL }), 
+          ...(displayName && { displayName }) 
+        };
+      }
+      return u;
+    });
+    localStorage.setItem(KEYS.USERS, JSON.stringify(updated));
+    eventBus.notify('users_changed', updated);
   },
 
   listenActiveUsers: (callback: (users: AppUser[]) => void) => {
-    if (isSimulationMode) {
-      activeUserListeners.push(callback);
-      callback(getMockUsers());
-      return () => {
-        const idx = activeUserListeners.indexOf(callback);
-        if (idx !== -1) activeUserListeners.splice(idx, 1);
-      };
-    } else {
-      const q = query(collection(db, 'users'));
-      return onSnapshot(q, (snapshot) => {
-        const users: AppUser[] = [];
-        snapshot.forEach((doc) => {
-          users.push(doc.data() as AppUser);
-        });
-        callback(users);
-      });
-    }
+    const triggerCallback = (e: Event) => {
+      callback((e as CustomEvent).detail);
+    };
+
+    callback(getMockUsers());
+    eventBus.addEventListener('users_changed', triggerCallback);
+    
+    return () => {
+      eventBus.removeEventListener('users_changed', triggerCallback);
+    };
   },
 
   // Rooms Management
   listenRooms: (callback: (rooms: ChatRoomType[]) => void) => {
-    if (isSimulationMode) {
-      roomListeners.push(callback);
-      callback(getMockRooms());
-      return () => {
-        const idx = roomListeners.indexOf(callback);
-        if (idx !== -1) roomListeners.splice(idx, 1);
-      };
-    } else {
-      const q = query(collection(db, 'rooms'), orderBy('createdAt', 'desc'));
-      return onSnapshot(q, (snapshot) => {
-        const rooms: ChatRoomType[] = [];
-        snapshot.forEach((doc) => {
-          rooms.push({ id: doc.id, ...doc.data() } as ChatRoomType);
-        });
-        callback(rooms);
-      });
-    }
+    const triggerCallback = (e: Event) => {
+      callback((e as CustomEvent).detail);
+    };
+
+    callback(getMockRooms());
+    eventBus.addEventListener('rooms_changed', triggerCallback);
+
+    return () => {
+      eventBus.removeEventListener('rooms_changed', triggerCallback);
+    };
   },
 
   createRoom: async (name: string, description: string, creatorId: string, creatorName: string) => {
-    if (isSimulationMode) {
-      const newRoom: ChatRoomType = {
-        id: 'room_' + Math.random().toString(36).substr(2, 9),
-        name,
-        description,
-        createdBy: creatorId,
-        creatorName,
-        createdAt: Date.now(),
-        membersCount: 1
-      };
-      const rooms = getMockRooms();
-      rooms.unshift(newRoom);
-      localStorage.setItem(KEYS.ROOMS, JSON.stringify(rooms));
-      triggerRoomListeners();
-      return newRoom;
-    } else {
-      const docRef = await addDoc(collection(db, 'rooms'), {
-        name,
-        description,
-        createdBy: creatorId,
-        creatorName,
-        createdAt: serverTimestamp(),
-        membersCount: 1
-      });
-      return {
-        id: docRef.id,
-        name,
-        description,
-        createdBy: creatorId,
-        creatorName,
-        createdAt: new Date(),
-        membersCount: 1
-      };
-    }
+    const newRoom: ChatRoomType = {
+      id: 'room_' + Math.random().toString(36).substr(2, 9),
+      name,
+      description,
+      createdBy: creatorId,
+      creatorName,
+      createdAt: Date.now(),
+      membersCount: 1
+    };
+    const rooms = getMockRooms();
+    rooms.unshift(newRoom);
+    localStorage.setItem(KEYS.ROOMS, JSON.stringify(rooms));
+    
+    eventBus.notify('rooms_changed', rooms);
+    return newRoom;
   },
 
   editRoom: async (roomId: string, name: string, description: string) => {
-    if (isSimulationMode) {
-      const rooms = getMockRooms();
-      const updated = rooms.map(r => r.id === roomId ? { ...r, name, description } : r);
-      localStorage.setItem(KEYS.ROOMS, JSON.stringify(updated));
-      triggerRoomListeners();
-    } else {
-      const roomRef = doc(db, 'rooms', roomId);
-      await updateDoc(roomRef, { name, description });
-    }
+    const rooms = getMockRooms();
+    const updated = rooms.map(r => r.id === roomId ? { ...r, name, description } : r);
+    localStorage.setItem(KEYS.ROOMS, JSON.stringify(updated));
+    
+    eventBus.notify('rooms_changed', updated);
   },
 
   deleteRoom: async (roomId: string) => {
-    if (isSimulationMode) {
-      const rooms = getMockRooms();
-      const filtered = rooms.filter(r => r.id !== roomId);
-      localStorage.setItem(KEYS.ROOMS, JSON.stringify(filtered));
-      localStorage.removeItem(KEYS.MESSAGES + roomId);
-      triggerRoomListeners();
-    } else {
-      await deleteDoc(doc(db, 'rooms', roomId));
-      // In production, we'd also delete the message subcollections, but in Firestore client SDK we delete files room-by-room.
-    }
+    const rooms = getMockRooms();
+    const filtered = rooms.filter(r => r.id !== roomId);
+    localStorage.setItem(KEYS.ROOMS, JSON.stringify(filtered));
+    localStorage.removeItem(KEYS.MESSAGES + roomId);
+    
+    eventBus.notify('rooms_changed', filtered);
   },
 
   // Messaging Management
   listenMessages: (roomId: string, callback: (messages: MessageType[]) => void) => {
-    if (isSimulationMode) {
-      if (!messageListeners[roomId]) messageListeners[roomId] = [];
-      messageListeners[roomId].push(callback);
-      callback(getMockMessages(roomId));
-      startMockActivity(roomId);
-      return () => {
-        stopMockActivity();
-        const idx = messageListeners[roomId]?.indexOf(callback) ?? -1;
-        if (idx !== -1) messageListeners[roomId].splice(idx, 1);
-      };
-    } else {
-      const q = query(
-        collection(db, 'rooms', roomId, 'messages'), 
-        orderBy('createdAt', 'asc')
-      );
-      return onSnapshot(q, (snapshot) => {
-        const messages: MessageType[] = [];
-        snapshot.forEach((doc) => {
-          const data = doc.data();
-          messages.push({
-            id: doc.id,
-            text: data.text,
-            senderId: data.senderId,
-            senderName: data.senderName,
-            senderAvatar: data.senderAvatar,
-            createdAt: data.createdAt ? (data.createdAt as Timestamp).toMillis() : Date.now(),
-            fileUrl: data.fileUrl,
-            fileName: data.fileName
-          });
-        });
-        callback(messages);
-      });
-    }
+    const triggerCallback = (e: Event) => {
+      callback((e as CustomEvent).detail);
+    };
+
+    callback(getMockMessages(roomId));
+    eventBus.addEventListener(`messages_changed_${roomId}`, triggerCallback);
+    startMockActivity(roomId);
+
+    return () => {
+      stopMockActivity();
+      eventBus.removeEventListener(`messages_changed_${roomId}`, triggerCallback);
+    };
   },
 
   sendMessage: async (
@@ -653,73 +443,46 @@ export const apiService = {
     senderAvatar: string, 
     file?: { name: string; url: string }
   ) => {
-    if (isSimulationMode) {
-      const newMsg: MessageType = {
-        id: 'msg_' + Math.random().toString(36).substr(2, 9),
-        text,
-        senderId,
-        senderName,
-        senderAvatar,
-        createdAt: Date.now(),
-        ...(file && { fileUrl: file.url, fileName: file.name })
-      };
-      
-      const msgs = getMockMessages(roomId);
-      msgs.push(newMsg);
-      localStorage.setItem(KEYS.MESSAGES + roomId, JSON.stringify(msgs));
-      triggerMessageListeners(roomId);
-      return newMsg;
-    } else {
-      const roomRef = doc(db, 'rooms', roomId);
-      await addDoc(collection(roomRef, 'messages'), {
-        text,
-        senderId,
-        senderName,
-        senderAvatar,
-        createdAt: serverTimestamp(),
-        ...(file && { fileUrl: file.url, fileName: file.name })
-      });
-      // Optionally update message count
-      await updateDoc(roomRef, { membersCount: increment(0) }); // placeholder increment
-    }
+    const newMsg: MessageType = {
+      id: 'msg_' + Math.random().toString(36).substr(2, 9),
+      text,
+      senderId,
+      senderName,
+      senderAvatar,
+      createdAt: Date.now(),
+      ...(file && { fileUrl: file.url, fileName: file.name })
+    };
+    
+    const msgs = getMockMessages(roomId);
+    msgs.push(newMsg);
+    localStorage.setItem(KEYS.MESSAGES + roomId, JSON.stringify(msgs));
+    
+    eventBus.notify(`messages_changed_${roomId}`, msgs);
+    return newMsg;
   },
 
   // Typing State
   listenTyping: (roomId: string, callback: (state: TypingState) => void) => {
-    if (isSimulationMode) {
-      if (!typingListeners[roomId]) typingListeners[roomId] = [];
-      typingListeners[roomId].push(callback);
-      callback(typingStates[roomId] || {});
-      return () => {
-        const idx = typingListeners[roomId]?.indexOf(callback) ?? -1;
-        if (idx !== -1) typingListeners[roomId].splice(idx, 1);
-      };
-    } else {
-      const docRef = doc(db, 'rooms', roomId, 'typing', 'status');
-      return onSnapshot(docRef, (snapshot) => {
-        if (snapshot.exists()) {
-          callback(snapshot.data() as TypingState);
-        } else {
-          callback({});
-        }
-      });
-    }
+    const triggerCallback = (e: Event) => {
+      callback((e as CustomEvent).detail);
+    };
+
+    callback(typingStates[roomId] || {});
+    eventBus.addEventListener(`typing_changed_${roomId}`, triggerCallback);
+
+    return () => {
+      eventBus.removeEventListener(`typing_changed_${roomId}`, triggerCallback);
+    };
   },
 
   setTyping: async (roomId: string, userId: string, userName: string, isTyping: boolean) => {
-    if (isSimulationMode) {
-      if (!typingStates[roomId]) typingStates[roomId] = {};
-      if (isTyping) {
-        typingStates[roomId][userId] = { isTyping: true, displayName: userName };
-      } else {
-        delete typingStates[roomId][userId];
-      }
-      triggerTypingListeners(roomId);
+    if (!typingStates[roomId]) typingStates[roomId] = {};
+    if (isTyping) {
+      typingStates[roomId][userId] = { isTyping: true, displayName: userName };
     } else {
-      const docRef = doc(db, 'rooms', roomId, 'typing', 'status');
-      await setDoc(docRef, {
-        [userId]: { isTyping, displayName: userName }
-      }, { merge: true });
+      delete typingStates[roomId][userId];
     }
+    eventBus.notify(`typing_changed_${roomId}`, typingStates[roomId]);
   }
 };
+export default apiService;

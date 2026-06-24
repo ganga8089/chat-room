@@ -35,8 +35,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onEnterApp }) => {
         </div>
       </header>
 
-      {/* Hero Section */}
-      <main style={styles.heroSection}>
+      <main style={styles.heroSection} className="landing-hero-grid">
         <div style={styles.heroLeft} className="animate-fade-in-up">
           <div style={styles.badge} className="glass-panel">
             <Sparkles size={14} color="var(--accent)" />
@@ -420,16 +419,4 @@ const styles: { [key: string]: React.CSSProperties } = {
   }
 };
 
-// Add responsive behavior using JS queries or standard media overrides
-if (typeof window !== 'undefined') {
-  const checkMedia = () => {
-    const isMobile = window.innerWidth <= 768;
-    if (styles.heroSection) {
-      styles.heroSection.gridTemplateColumns = isMobile ? '1fr' : '1.2fr 1fr';
-      styles.heroSection.padding = isMobile ? '40px 0' : '80px 0';
-    }
-  };
-  window.addEventListener('resize', checkMedia);
-  // initial check
-  setTimeout(checkMedia, 100);
-}
+
